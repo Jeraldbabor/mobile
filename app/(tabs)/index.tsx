@@ -35,6 +35,12 @@ export default function HomeScreen() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [greeting, setGreeting] = useState('');
+
+  useEffect(() => {
+    const hour = new Date().getHours();
+    setGreeting(hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening');
+  }, []);
 
   const fetchDashboard = useCallback(async () => {
     try {
@@ -109,7 +115,7 @@ export default function HomeScreen() {
         <View style={styles.headerContent}>
           <View>
             <Text style={[styles.greeting, { color: theme.textSecondary }]}>
-              Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'},
+              Good {greeting},
             </Text>
             <Text style={[styles.userName, { color: theme.text }]}>{user?.name} 👋</Text>
           </View>
