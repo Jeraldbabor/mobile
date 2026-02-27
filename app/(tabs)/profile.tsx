@@ -7,14 +7,20 @@ import {
     Alert,
     ScrollView,
     Platform,
+    Image,
+    ActivityIndicator,
 } from 'react-native';
 import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import * as ImagePicker from 'expo-image-picker';
+import api from '@/lib/api';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function ProfileScreen() {
-    const { user, logout } = useAuth();
+    const { user, logout, refreshUser, token } = useAuth();
     const colorScheme = useColorScheme();
     const isDark = colorScheme === 'dark';
+    const [uploading, setUploading] = React.useState(false);
 
     const theme = {
         bg: isDark ? '#0F172A' : '#F8FAFC',
@@ -28,13 +34,93 @@ export default function ProfileScreen() {
 
     const handleLogout = () => {
         if (Platform.OS === 'web') {
-            // Web browser popups can be blocked or cause async thread issues. Let's logout instantly.
             logout();
         } else {
             Alert.alert('Logout', 'Are you sure you want to sign out?', [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Sign Out', style: 'destructive', onPress: logout },
             ]);
+        }
+    };
+
+    const pickImage = async () => {
+        // Request permissions
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+            Alert.alert('Permission Denied', 'Sorry, we need camera roll permissions to make this work!');
+            return;
+        }
+
+        const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: [1, 1],
+            quality: 0.5,
+        });
+
+        if (!result.canceled && result.assets && result.assets.length > 0) {
+            uploadImage(result.assets[0].uri);
+        }
+    };
+
+    const uploadImage = async (uri: string) => {
+        setUploading(true);
+        try {
+            const formData = new FormData();
+
+            const filename = uri.split('/').pop() || `avatar-${Date.now()}.jpg`;
+            const match = /\.(\w+)$/.exec(filename);
+            const type = match ? `image/${match[1]}` : 'image/jpeg';
+
+            if (Platform.OS === 'web') {
+                // On web, we need to fetch the local blob URI and append the actual blob
+                const response = await fetch(uri);
+                const blob = await response.blob();
+                formData.append('profile_image', blob, filename);
+            } else {
+                // Ensure we handle android local URIs correctly
+                let cleanUri = uri;
+                if (Platform.OS === 'ios' && !uri.startsWith('file://')) {
+                    cleanUri = `file://${uri}`;
+                } else if (Platform.OS === 'android' && !uri.startsWith('file://') && !uri.startsWith('content://')) {
+                    cleanUri = `file://${uri}`;
+                }
+
+                formData.append('profile_image', {
+                    uri: cleanUri,
+                    name: filename,
+                    type: type,
+                } as any);
+            }
+
+            const response = await fetch(`${api.defaults.baseURL}/mobile/profile-image`, {
+                method: 'POST',
+                body: formData,
+                headers: {
+                    'Accept': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                console.error('Server Validation Error:', errorData);
+
+                let errorMsg = errorData.message || 'Upload failed';
+                if (errorData.errors && errorData.errors.profile_image) {
+                    errorMsg = errorData.errors.profile_image[0];
+                }
+
+                throw new Error(errorMsg);
+            }
+
+            await refreshUser();
+            Alert.alert('Success', 'Profile image updated successfully.');
+        } catch (error: any) {
+            console.error('Upload Error:', error);
+            Alert.alert('Error', error.message || 'Failed to update profile image.');
+        } finally {
+            setUploading(false);
         }
     };
 
@@ -62,11 +148,32 @@ export default function ProfileScreen() {
         <ScrollView style={[styles.container, { backgroundColor: theme.bg }]}>
             {/* Header */}
             <View style={[styles.header, { backgroundColor: theme.card }]}>
-                <View style={[styles.avatar, { backgroundColor: theme.accent + '20' }]}>
-                    <Text style={[styles.avatarText, { color: theme.accent }]}>
-                        {user?.name?.charAt(0).toUpperCase() || '?'}
-                    </Text>
-                </View>
+                <TouchableOpacity onPress={pickImage} disabled={uploading} style={styles.avatarContainer}>
+                    {uploading ? (
+                        <View style={[styles.avatar, { backgroundColor: theme.accent + '20' }]}>
+                            <ActivityIndicator color={theme.accent} size="large" />
+                        </View>
+                    ) : user?.profile_image_url ? (
+                        <View style={styles.imageWrapper}>
+                            <Image
+                                source={{ uri: user.profile_image_url }}
+                                style={styles.avatarImage}
+                            />
+                            <View style={styles.editIconBadge}>
+                                <Ionicons name="camera" size={14} color="#FFF" />
+                            </View>
+                        </View>
+                    ) : (
+                        <View style={[styles.avatar, { backgroundColor: theme.accent + '20' }]}>
+                            <Text style={[styles.avatarText, { color: theme.accent }]}>
+                                {user?.name?.charAt(0).toUpperCase() || '?'}
+                            </Text>
+                            <View style={styles.editIconBadge}>
+                                <Ionicons name="camera" size={14} color="#FFF" />
+                            </View>
+                        </View>
+                    )}
+                </TouchableOpacity>
                 <Text style={[styles.name, { color: theme.text }]}>{user?.name}</Text>
                 <Text style={[styles.email, { color: theme.textSecondary }]}>{user?.email}</Text>
                 <View style={[styles.roleBadge, { backgroundColor: badge.bg }]}>
@@ -121,6 +228,14 @@ const styles = StyleSheet.create({
         elevation: 5,
         marginBottom: 8,
     },
+    avatarContainer: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 12,
+    },
+    imageWrapper: {
+        position: 'relative',
+    },
     avatar: {
         width: 72,
         height: 72,
@@ -129,7 +244,26 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         marginBottom: 12,
     },
+    avatarImage: {
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        marginBottom: 12,
+    },
     avatarText: { fontSize: 28, fontWeight: '800' },
+    editIconBadge: {
+        position: 'absolute',
+        bottom: 0,
+        right: 0,
+        backgroundColor: '#3B82F6',
+        width: 26,
+        height: 26,
+        borderRadius: 13,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: '#FFF',
+    },
     name: { fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
     email: { fontSize: 14, marginTop: 4 },
     roleBadge: {

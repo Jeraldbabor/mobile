@@ -11,6 +11,7 @@ interface User {
     email: string;
     role: 'parent' | 'teacher' | 'principal' | 'student';
     school_id?: number;
+    profile_image_url?: string | null;
     school?: { id: number; name: string } | null;
 }
 
